@@ -77,6 +77,20 @@ def _generate_secret(length: int = 24) -> str:
     return "".join(chars)
 
 
+def _generate_redis_password(length: int = 24) -> str:
+    """Password for a tenant's shared Redis. Letters and digits only: the symbols
+    _generate_secret() draws from (! @ # % ^ & * - =) are a problem wherever the value
+    is spliced into a command line or a connection string, and Redis gains nothing from
+    them at this length. At least one upper-case letter, lower-case letter and digit."""
+    classes = [string.ascii_uppercase, string.ascii_lowercase, string.digits]
+    alphabet = string.ascii_letters + string.digits
+    guaranteed = [pysecrets.choice(c) for c in classes]
+    rest = [pysecrets.choice(alphabet) for _ in range(length - len(guaranteed))]
+    chars = guaranteed + rest
+    pysecrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+
 def _generate_db_password(length: int = 24) -> str:
     """Password for a tenant's SQL Server login. Letters, digits and "_"
     only -- _generate_secret()'s symbols (! @ # % ^ & * - =) get mangled on
@@ -510,7 +524,7 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
     # on Kubernetes.
     service_common_derived = _service_common_derived(tenant_slug)
     tenant_redis_port = "6379"
-    tenant_redis_password = _generate_secret()
+    tenant_redis_password = _generate_redis_password()
     # One SQL login per tenant (created by the seeding Job from this value), so every
     # service that connects to SQL Server must get the SAME password, not its own.
     tenant_db_password = _generate_db_password()

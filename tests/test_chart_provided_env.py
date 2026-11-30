@@ -88,3 +88,10 @@ def test_prune_removes_only_chart_provided_keys_and_reports_differences(monkeypa
     # a path that would be left empty is skipped, not written
     assert out["services"]["qraie-redis"]["status"] == "skipped"
     assert store["k8s/hbss-036-45/qraie-redis"] == {"TENANT_ID": "hbss-036"}
+
+
+def test_redis_password_is_letters_and_digits_only():
+    for _ in range(200):
+        pw = vault_service._generate_redis_password()
+        assert len(pw) == 24 and pw.isalnum()
+        assert any(c.isupper() for c in pw) and any(c.islower() for c in pw) and any(c.isdigit() for c in pw)
