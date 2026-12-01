@@ -1,8 +1,8 @@
 """
 Pre-provisioning checks -- run before anything is created for a new tenant.
 
-A tenant's SQL Server database/login is named after the bare tenant name
-(no sequence number), and its MongoDB database is named from it (tenant_ids.mongo_db_name), so
+A tenant's SQL Server database/login is named after its login ID
+(tenant_ids.login_id, no sequence number), and its MongoDB database is named from it (tenant_ids.mongo_db_name), so
 two tenants created with the same tenantId end up on the same databases.
 Tenant deletion removes the namespace but never drops those databases, so a
 re-used tenantId would silently collide with the earlier tenant's data (the
@@ -12,7 +12,7 @@ error that says exactly what already exists, instead of failing halfway
 through provisioning.
 
 Checked:
-  - SQL Server: database and login named <tenant_name>
+  - SQL Server: database and login named <login ID> ("hbss" for "hbss-bridgestg")
   - MongoDB:    database <tenant_name>-bridge has any collections
   - spoke:      namespace tenant-<tenant_name> or tenant-<tenant_name>-<n>
                 (older tenants carry a sequence number) still exists, with
@@ -141,7 +141,7 @@ def _run_sql_check(tenant: Tenant) -> tuple[int, int]:
     namespace = settings.meta_builder_job_namespace
     job_name = f"preflight-{tenant.slug}-{int(time.time())}"[:63].rstrip("-")
 
-    batch_v1.create_namespaced_job(namespace, _build_sql_check_job(job_name, tenant.tenant_name))
+    batch_v1.create_namespaced_job(namespace, _build_sql_check_job(job_name, tenant_ids.login_id(tenant.tenant_name)))
     logger.info("[preflight] tenant=%s submitted SQL check Job '%s'", tenant.tenant_name, job_name)
 
     deadline = time.monotonic() + settings.preflight_sql_timeout_seconds + 30
@@ -160,7 +160,7 @@ def _check_sql(tenant: Tenant) -> list[str]:
     if not settings.mssql_admin_host or not settings.mssql_admin_password:
         logger.info("[preflight] tenant=%s skipping SQL check: mssql admin connection not configured", tenant.tenant_name)
         return []
-    name = tenant.tenant_name
+    name = tenant_ids.login_id(tenant.tenant_name)
     try:
         db_count, login_count = _run_sql_check(tenant)
     except (ValueError, ApiException) as e:

@@ -312,8 +312,8 @@ QRAIE_BRIDGE_GENERATED_KEYS = {
 QRAIE_BRIDGE_TENANT_DERIVED_KEYS = {"TENANT_ID", "TENANT_IDS"}
 
 # The tenant's own SQL Server database/login (DB_USER/DB_NAME/DB_SCHEMA) is
-# named after the bare tenant name (the tenantId from the create request,
-# e.g. "hbss"), NOT the sequence-suffixed slug ("hbss-15"). Like the keys
+# named after the login ID (tenant_ids.login_id: "hbss" for "hbss-bridgestg",
+# the whole name for an older tenant), NOT the sequence-suffixed slug ("hbss-15"). Like the keys
 # above these are never sourced from platform defaults -- a platform default
 # would make meta_builder_job.py's seeding Job operate on the SAME
 # database/login for every tenant. Because the name carries no sequence
@@ -578,7 +578,7 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
             elif k == "DB_PORT" and settings.mssql_admin_host:
                 data[k] = str(settings.mssql_admin_port)
             elif k in QRAIE_BRIDGE_SQL_NAME_KEYS:
-                data[k] = tenant_name
+                data[k] = tenant_ids.login_id(tenant_name)
             elif k == "TENANT_ID":
                 data[k] = tenant_ids.login_id(tenant_name)
             elif k in QRAIE_BRIDGE_TENANT_DERIVED_KEYS:
