@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.tenant import Tenant, TenantStatus
-from app.services import mongo_service, onboarding_service, vault_service
+from app.services import mongo_service, onboarding_service, tenant_ids, vault_service
 from app.services.meta_builder_job import _SQLCMD_BIN, _SQLCMD_IMAGE, _get_hub_api_client
 from app.services.preflight import _JOB_POLL_SECONDS, _NAME_RE, _read_termination_message, _run_sql_check
 
@@ -214,7 +214,7 @@ def _run_sql_purge(tenant: Tenant) -> tuple[int, int]:
     namespace = settings.meta_builder_job_namespace
     job_name = f"purge-{tenant.slug}-{int(time.time())}"[:63].rstrip("-")
 
-    batch_v1.create_namespaced_job(namespace, _build_sql_purge_job(job_name, tenant.tenant_name))
+    batch_v1.create_namespaced_job(namespace, _build_sql_purge_job(job_name, tenant_ids.login_id(tenant.tenant_name)))
     logger.info("[purge] tenant=%s submitted SQL purge Job '%s'", tenant.tenant_name, job_name)
 
     deadline = time.monotonic() + settings.purge_sql_timeout_seconds + 30
@@ -269,7 +269,7 @@ def _step_mongo(tenant: Tenant, dry_run: bool) -> dict:
 def _step_sql(tenant: Tenant, dry_run: bool) -> dict:
     if not settings.mssql_admin_host or not settings.mssql_admin_password:
         return _result("sql database and login", "skipped", "the SQL admin connection is not configured")
-    name = tenant.tenant_name
+    name = tenant_ids.login_id(tenant.tenant_name)
     if dry_run:
         try:
             db_count, login_count = _run_sql_check(tenant)

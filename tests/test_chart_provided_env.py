@@ -95,3 +95,10 @@ def test_redis_password_is_letters_and_digits_only():
         pw = vault_service._generate_redis_password()
         assert len(pw) == 24 and pw.isalnum()
         assert any(c.isupper() for c in pw) and any(c.islower() for c in pw) and any(c.isdigit() for c in pw)
+
+
+@pytest.mark.parametrize("name,expected", [("hbss-bridgestg", "hbss"), ("hbssf", "hbssf")])
+def test_sql_database_login_and_schema_use_the_login_id(vault, name, expected):
+    vault_service.write_initial_qraie_bridge_tenant_secrets(name, name, f"{name}.qraie.ai")
+    seen = {k: d[k] for d in vault.values() for k in ("DB_NAME", "DB_USER", "DB_SCHEMA") if k in d}
+    assert seen and set(seen.values()) == {expected}
