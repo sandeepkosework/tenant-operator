@@ -296,7 +296,7 @@ const API = "/api/v1";
 const $ = id => document.getElementById(id);
 let token = ""; try { token = sessionStorage.getItem("token") || ""; } catch (_) {}
 const authHdr = () => token ? {Authorization: "Bearer " + token} : {};
-const S = { tenants: [], prog: {}, filter: "all", q: "", showDeleted: false, open: null, openProg: null, draft: null, timer: null, dTimer: null, lastOk: 0, every: 5000 };
+const S = { tenants: [], prog: {}, filter: "all", q: "", showDeleted: false, open: null, openProg: null, draft: null, timer: null, dTimer: null, dEvery: 0, lastOk: 0, every: 5000 };
 
 /* ---------- helpers ---------- */
 const h = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -337,9 +337,9 @@ function startAuto(){
 $("autoRef").onchange = () => {
   S.every = parseInt($("autoRef").value, 10);
   try { localStorage.setItem("autoRefresh", String(S.every)); } catch (_) {}
-  startAuto(); if(S.lastOk) live(true);
+  startAuto(); if(S.open) startDrawerTimer(); if(S.lastOk) live(true);
 };
-$("refreshNow").onclick = refresh;
+$("refreshNow").onclick = () => { refresh(); loadProgress(); };
 try {
   const saved = localStorage.getItem("autoRefresh");
   if(saved !== null && [...$("autoRef").options].some(o => o.value === saved)){ $("autoRef").value = saved; S.every = parseInt(saved, 10); }
@@ -424,15 +424,26 @@ function openDrawer(id){
   $("drawer").classList.add("open"); $("scrim").classList.add("open"); $("drawer").setAttribute("aria-hidden","false");
   S.draft = null; renderDrawer(); loadProgress();
   loadOpts().then(() => { if(S.open === id) renderDrawer(); }).catch(() => {});
-  clearInterval(S.dTimer); S.dTimer = setInterval(loadProgress, 2000);
+  startDrawerTimer();
 }
-function closeDrawer(){ S.open = null; clearInterval(S.dTimer); $("drawer").classList.remove("open"); $("scrim").classList.remove("open"); $("drawer").setAttribute("aria-hidden","true"); }
+/* The drawer follows the refresh picker; while the tenant is still being created it polls every 5s
+   (or the picker's value if that is shorter), even with the picker on "None". Paused in a hidden tab. */
+function drawerEvery(){
+  const t = S.tenants.find(x => x.id === S.open);
+  if(t && GROUP(t.status) === "progress") return S.every ? Math.min(S.every, 5000) : 5000;
+  return S.every;
+}
+function startDrawerTimer(){
+  clearInterval(S.dTimer); S.dTimer = null; S.dEvery = drawerEvery();
+  if(S.open && S.dEvery) S.dTimer = setInterval(() => { if(!document.hidden) loadProgress(); }, S.dEvery);
+}
+function closeDrawer(){ S.open = null; clearInterval(S.dTimer); S.dTimer = null; $("drawer").classList.remove("open"); $("scrim").classList.remove("open"); $("drawer").setAttribute("aria-hidden","true"); }
 $("dClose").onclick = closeDrawer; $("scrim").onclick = closeDrawer;
 document.addEventListener("keydown", e => { if(e.key === "Escape"){ if($("confirm").open) $("confirm").close(); else if(!$("createDlg").open && !$("archiveDlg").open) closeDrawer(); } });
 
 async function loadProgress(){
   const id = S.open; if(!id) return;
-  try { const r = await api(`/tenant/${id}/progress`); if(r.ok && S.open === id){ S.openProg = await r.json(); S.prog[id] = S.openProg; renderDrawer(); } } catch (_) {}
+  try { const r = await api(`/tenant/${id}/progress`); if(r.ok && S.open === id){ S.openProg = await r.json(); S.prog[id] = S.openProg; renderDrawer(); if(drawerEvery() !== S.dEvery) startDrawerTimer(); } } catch (_) {}
 }
 const ICON = { done: "✓", warn: "!", failed: "✕", skipped: "–", running: "", pending: "" };
 function renderDrawer(){
