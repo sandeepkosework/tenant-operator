@@ -1426,7 +1426,7 @@ ever runs when explicitly requested:
 
 | Removed | How |
 | --- | --- |
-| Onboarding-server record | `DELETE <ONBOARDING_SERVER_URL>/config/<tenant name>` (404 counts as already gone) |
+| Onboarding-server record | the tenant's document (upper-case login ID, with a `connectionString`) in the `tenants` collection of the global database; the server has no delete route |
 | Mongo `<tenant name>-bridge` | `drop_database` |
 | Mongo env-config mirror | the database named after the slug, or, with `MONGO_ENV_CONFIG_SHARED_DB`, only this tenant's documents there |
 | SQL database and login | a Job on the hub (same pattern as the preflight check): single-user, `DROP DATABASE`, `DROP LOGIN` |
@@ -1457,9 +1457,8 @@ POST   /api/v1/tenant/{id}/purge?dry_run=true                 # report what exis
 
 Permissions to check before turning it on: the operator's Vault policy needs `list` and
 `delete` on `secret/metadata/<prefix>/*`; the Mongo and SQL admin credentials it already
-uses can drop; the onboarding server needs `ADMIN_TOKEN` set to the same value as the
-operator's `ONBOARDING_SERVER_TOKEN`, otherwise its delete route answers 403 and that one
-step fails (the others still run).
+uses can drop and delete (the onboarding record is removed with the Mongo credentials; the
+operator's own registry records in the same collection are kept).
 
 Purging is **irreversible and there is no backup step**. Preview with `dry_run=true` first.
 
