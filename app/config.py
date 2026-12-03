@@ -268,7 +268,8 @@ class Settings(BaseSettings):
     # --- Onboarding server (the "config API" tenant pods read their Mongo connection string from) ---
     # Base URL, e.g. "http://qraie-onboarding-server:3001". Unset = tenants are
     # not registered (one warning). Set = each new tenant is POSTed to
-    # <url>/config as {tenantId, connectionString}, and a failure marks it FAILED.
+    # <url>/config/dbconnstr as {tenantId (upper-case), connectionString}, and a failure marks it FAILED.
+    # Use the server's internal URL; it needs no auth.
     # See services/onboarding_service.py.
     onboarding_server_url: Optional[str] = None
     # Sent as "Authorization: Bearer <token>" when set. The server has no auth

@@ -11,7 +11,7 @@ This module removes them, only when asked (DELETE /tenant/{id}?purge=true or
 POST /tenant/{id}/purge) and only if PURGE_ENABLED=true and the tenant's
 environment is in PURGE_ALLOWED_ENVIRONMENTS. Steps, in order:
 
-  1. onboarding-server record   DELETE <ONBOARDING_SERVER_URL>/config/<tenant name>
+  1. onboarding-server record   the tenant's document in the global `tenants` collection (the server has no delete route)
   2. Mongo databases            the tenant's database (tenant_ids.mongo_db_name) and the env-config mirror
   3. SQL database + login       a Job on the hub, same pattern as preflight
   4. Vault secrets              secret/<prefix>/<slug>/*, every version
@@ -238,9 +238,9 @@ def _result(step: str, status: str, detail: str) -> dict:
 def _step_onboarding(tenant: Tenant, dry_run: bool) -> dict:
     outcome = onboarding_service.delete_tenant_record(tenant, dry_run=dry_run)
     if outcome == "skipped":
-        return _result("onboarding record", "skipped", "ONBOARDING_SERVER_URL is not set")
+        return _result("onboarding record", "skipped", "ONBOARDING_SERVER_URL or the Mongo connection is not set")
     status = {"deleted": "done", "would_delete": "would_do", "absent": "absent"}[outcome]
-    return _result("onboarding record", status, f"{tenant.tenant_name}: {outcome.replace('_', ' ')}")
+    return _result("onboarding record", status, f"{onboarding_service.record_id(tenant)}: {outcome.replace('_', ' ')}")
 
 
 def _step_mongo(tenant: Tenant, dry_run: bool) -> dict:

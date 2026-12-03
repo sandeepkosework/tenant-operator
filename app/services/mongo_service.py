@@ -231,6 +231,26 @@ _PURGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _PROTECTED_DATABASES = {"admin", "local", "config", "test"}
 
 
+def delete_onboarding_record(tenant_id: str, dry_run: bool = False) -> int:
+    """Removes the onboarding server's record for `tenant_id` (upper-case login ID) from the
+    `tenants` collection of the global database. Only a document that holds a connectionString is
+    touched: the operator's own registry records live in the same collection (keyed by slug, with
+    the tenant's UUID as tenantId) and are the audit trail, so they stay. Returns how many
+    documents matched (removed unless dry_run). Raises MongoServiceError if Mongo is unavailable."""
+    if not tenant_id:
+        raise MongoServiceError("no tenant ID given")
+    try:
+        coll = _get_client()[settings.qraieai_db_name][settings.qraieai_registry_collection]
+        match = {"tenantId": tenant_id, "connectionString": {"$exists": True}}
+        if dry_run:
+            return coll.count_documents(match)
+        return coll.delete_many(match).deleted_count
+    except MongoServiceError:
+        raise
+    except Exception as e:  # noqa: BLE001 -- PyMongoError
+        raise MongoServiceError(f"onboarding record in {settings.qraieai_db_name}: {e}") from e
+
+
 def _protected_databases() -> set[str]:
     protected = set(_PROTECTED_DATABASES)
     protected.add(settings.qraieai_db_name)
