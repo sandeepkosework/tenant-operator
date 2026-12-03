@@ -580,7 +580,7 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
             elif k in QRAIE_BRIDGE_SQL_NAME_KEYS:
                 data[k] = tenant_ids.login_id(tenant_name)
             elif k == "TENANT_ID":
-                data[k] = tenant_ids.login_id(tenant_name)
+                data[k] = tenant_ids.login_id(tenant_name).upper()
             elif k in QRAIE_BRIDGE_TENANT_DERIVED_KEYS:
                 data[k] = tenant_slug
             elif k in QRAIE_BRIDGE_GENERATED_KEYS:
@@ -727,7 +727,7 @@ def prune_chart_provided_keys(tenant_slug: str, tenant_name: str, tenant_domain:
     if not settings.vault_enabled:
         raise VaultServiceError("VAULT_ENABLED=false -- there is nothing in Vault to change")
     expected = {
-        "TENANT_ID": tenant_ids.login_id(tenant_name),
+        "TENANT_ID": tenant_ids.login_id(tenant_name).upper(),
         "VIRTUAL_HOST": tenant_domain,
         "REDIS_HOST": tenant_redis_host(tenant_slug),
         "REDIS_PORT": "6379",
