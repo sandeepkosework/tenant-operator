@@ -48,7 +48,7 @@ def test_redis_password_stays_in_vault_and_is_the_same_everywhere(vault):
 def test_returned_mapping_still_has_the_keys_for_the_mongo_mirror(vault):
     written = _run()
     assert written["controlops-server"]["REDIS_HOST"] == "hbss-036-qraie-redis-shared"
-    assert written["controlops-server"]["TENANT_ID"] == "hbss-036"
+    assert written["controlops-server"]["TENANT_ID"] == "HBSS-036"  # upper case: the onboarding server matches it case-sensitively
     assert written["controlops-server"]["VIRTUAL_HOST"] == "hbss-036.qraie.ai"
 
 
@@ -102,3 +102,9 @@ def test_sql_database_login_and_schema_use_the_login_id(vault, name, expected):
     vault_service.write_initial_qraie_bridge_tenant_secrets(name, name, f"{name}.qraie.ai")
     seen = {k: d[k] for d in vault.values() for k in ("DB_NAME", "DB_USER", "DB_SCHEMA") if k in d}
     assert seen and set(seen.values()) == {expected}
+
+
+@pytest.mark.parametrize("name,expected", [("hbssa-bridgestg", "HBSSA"), ("hbssf", "HBSSF")])
+def test_tenant_id_is_the_upper_case_login_id(vault, name, expected):
+    written = vault_service.write_initial_qraie_bridge_tenant_secrets(name, name, f"{name}.qraie.ai")
+    assert written["controlops-server"]["TENANT_ID"] == expected
