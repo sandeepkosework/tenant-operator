@@ -1,11 +1,10 @@
 """
-Triggers the bridge-meta-builder Job once a tenant's database is up and the
-workload is RUNNING -- adapted from HBSS's legacy 02_sql_mongo.sh +
-meta-builder/ Node.js scripts (see the meta-builder/ directory at this
-repo's root for the actual reference implementation this was ported from,
-kept there verbatim alongside the adapted copy this Job's image is built
-from). Separate from meta_builder_job.py, which only creates the empty
-database + login -- this Job does everything after that:
+Runs the bridge meta-builder once a tenant's database is up -- adapted from HBSS's legacy
+02_sql_mongo.sh + meta-builder/ Node.js scripts (see the meta-builder/ directory at this
+repo's root, which ships inside the operator image at /opt/meta-builder). It runs INSIDE the
+operator: a `node` child process of the operator's own container, no Kubernetes Job and no
+image pull. Separate from meta_builder_job.py, which only creates the empty database +
+login -- this does everything after that:
   - runs the real SQL schema (QRaie-Table-Script) and default-data inserts
     (QRaie-Database-Default-Inserts) against the tenant's database
   - seeds this tenant's own MongoDB: a bridgeMetaInfo aggregate document,
@@ -13,24 +12,21 @@ database + login -- this Job does everything after that:
     types, paycodes, departments, sample employees), default ControlOps
     actors, and default IoT lookups/devices
 
-Same reuse-not-simulate pattern as meta_builder_job.py: submits a real
-batch/v1 Job on the hub, in tenant-operator's own namespace, via
-in-cluster config. Gated on the same "does this tenant have a
-controlops-server secret in Vault" check meta_builder_job.py uses -- if
-there's nothing to migrate a real DB for, there's nothing for this Job to
+Gated on the same "does this tenant have a controlops-server secret in Vault" check
+meta_builder_job.py uses -- if there's nothing to migrate a real DB for, there's nothing to
 seed either.
 
-Unlike the legacy script, this Job never talks to Vault itself (no `vault`
-binary/token baked into its image) -- tenant-operator already has
-everything it needs from the same Vault reads meta_builder_job.py already
-does, and hands it over as plain env vars.
+The script never talks to Vault itself -- tenant-operator already has everything it needs from
+the same Vault reads meta_builder_job.py does, and hands it over as environment variables of the
+child process only (never in a Job spec, never logged).
 """
 import logging
+import os
+import subprocess
+import threading
 import time
+from collections import deque
 from urllib.parse import urlparse
-
-from kubernetes import client, config as k8s_config
-from kubernetes.client import ApiException
 
 from app.config import get_settings
 from app.models.tenant import Tenant
@@ -49,24 +45,24 @@ _DB_SERVICE = "controlops-server"
 # the same workplace/bridge service either way.
 _JWT_SERVICE = "qraie-api-gateway"
 
-_JOB_POLL_INTERVAL_SECONDS = 5
-# This Job does substantially more work than meta_builder_job.py's (schema
-# + inserts + a full Mongo seed across ~8 collections), so it gets a
-# longer timeout budget.
-_JOB_TIMEOUT_SECONDS = 300
+# This does substantially more work than meta_builder_job.py's (schema + inserts + a full Mongo
+# seed across ~8 collections), so it gets a longer timeout budget per attempt.
+_RUN_TIMEOUT_SECONDS = 300
+# Same as the old Job's backoffLimit: 2 retries after the first attempt.
+_ATTEMPTS = 3
+_RETRY_DELAY_SECONDS = 10
+# Lines of the script's output kept for the error message.
+_TAIL_LINES = 25
+# Env the child gets from the operator's own environment: just enough to run node. The operator's
+# other variables (Vault/Git/DB credentials) are not handed down.
+_PASS_THROUGH_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TZ")
 
-_SQLCMD_IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
+# Each run is a node process of a few hundred MB; cap how many run at once.
+_slots = threading.BoundedSemaphore(max(1, settings.bridge_meta_builder_max_concurrent))
 
 
 class BridgeMetaBuilderJobError(Exception):
     pass
-
-
-def _get_hub_api_client() -> client.ApiClient:
-    """Same reasoning as meta_builder_job.py's identical helper -- tenant-
-    operator runs on the hub itself, so this is always in-cluster config."""
-    k8s_config.load_incluster_config()
-    return client.ApiClient()
 
 
 def _parse_mongo_uri(uri: str) -> tuple[str, str, str, str]:
@@ -95,26 +91,9 @@ def _mongo_base_uri_for_script(uri: str) -> str:
     return base if base.endswith("/") else f"{base}/"
 
 
-META_BUILDER_COMMAND = ["node", "/opt/meta-builder/tenantBridgeMeta.js"]
-
-
-def meta_builder_container_image() -> tuple[str, list[str] | None]:
-    """(image, command) for the seed Job. An explicit BRIDGE_META_BUILDER_IMAGE_TAG runs that
-    standalone image with its own entrypoint (command None). Otherwise the Job runs the operator's
-    own image (SELF_IMAGE) and starts the meta-builder baked into it."""
-    if settings.bridge_meta_builder_image_tag:
-        return f"{settings.bridge_meta_builder_image_repository}:{settings.bridge_meta_builder_image_tag}", None
-    if settings.self_image:
-        return settings.self_image, list(META_BUILDER_COMMAND)
-    raise RuntimeError(
-        "cannot tell which image runs the bridge meta-builder Job: set SELF_IMAGE (the operator's own "
-        "image, as in its Deployment) or BRIDGE_META_BUILDER_IMAGE_TAG"
-    )
-
-
-def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict | None:
-    """Returns None if there's nothing to seed for this tenant -- same
-    gating meta_builder_job.py uses (no controlops-server secret means no
+def build_seed_invocation(tenant: Tenant, admin_password: str) -> tuple[list[str], dict[str, str]] | None:
+    """(CLI args, environment) for the meta-builder script, or None if there's nothing to seed for
+    this tenant -- same gating meta_builder_job.py uses (no controlops-server secret means no
     service in this tenant actually models a real DB connection)."""
     db_secret = vault_service.read_qraie_bridge_tenant_secret(tenant.slug, _DB_SERVICE)
     if not db_secret or not db_secret.get("DB_NAME"):
@@ -131,8 +110,6 @@ def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict |
 
     mongo_host, mongo_port, mongo_user, mongo_pass = _parse_mongo_uri(settings.mongo_env_config_uri)
     mongo_base_uri = _mongo_base_uri_for_script(settings.mongo_env_config_uri)
-
-    job_name = f"bridge-meta-{tenant.slug}-{int(time.time())}"[:63].rstrip("-")
 
     # tenantBridgeMeta.js's positional CLI args, in the legacy script's own
     # order (see main()'s `process.argv[2..7]`) -- kept identical to the
@@ -221,75 +198,83 @@ def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict |
             {"name": "QRAIE_BOT_PASSWORD_HASH", "value": qraie_bot["password_hash"]},
         ]
 
-    image, command = meta_builder_container_image()
-    container = {"name": "bridge-meta-builder", "image": image, "args": args, "env": env}
-    if command:
-        container["command"] = command
-    return {
-        "apiVersion": "batch/v1",
-        "kind": "Job",
-        "metadata": {
-            "name": job_name,
-            "namespace": settings.bridge_meta_builder_job_namespace,
-            "labels": {
-                "app.kubernetes.io/component": "bridge-meta-builder",
-                "tenant": tenant.tenant_name,
-            },
-        },
-        "spec": {
-            "backoffLimit": 2,
-            "ttlSecondsAfterFinished": 3600,
-            "template": {
-                "spec": {
-                    "restartPolicy": "Never",
-                    "containers": [container],
-                }
-            },
-        },
-    }
+    return args, {e["name"]: e["value"] for e in env}
 
 
-def wait_for_job(job_name: str, namespace: str | None = None) -> bool:
-    """Blocks until the schema+inserts+Mongo-seed Job succeeds (True) or
-    fails/times out (False). provisioner.py uses this so a failed seed marks
-    the tenant FAILED instead of leaving it RUNNING with an empty database."""
-    api_client = _get_hub_api_client()
-    return meta_builder_job._poll_job_to_completion(
-        api_client,
-        job_name,
-        namespace or settings.bridge_meta_builder_job_namespace,
-        label="bridge-meta",
-        timeout_seconds=_JOB_TIMEOUT_SECONDS,
+def _script_path() -> str:
+    path = os.path.join(settings.meta_builder_dir, "tenantBridgeMeta.js")
+    if not os.path.isfile(path):
+        raise meta_builder_job.SeedJobError(
+            f"the meta-builder script is not at {path}: it ships inside the operator image "
+            "(see the Dockerfile); set META_BUILDER_DIR if it lives elsewhere"
+        )
+    return path
+
+
+def _run_once(tenant: Tenant, args: list[str], env: dict[str, str], script: str) -> tuple[bool, list[str]]:
+    """One run of the script. Returns (succeeded, last output lines); every output line is also
+    logged live. A run past _RUN_TIMEOUT_SECONDS is killed."""
+    child_env = {k: os.environ[k] for k in _PASS_THROUGH_ENV if k in os.environ}
+    child_env.update(env)
+    tail: deque[str] = deque(maxlen=_TAIL_LINES)
+    proc = subprocess.Popen(
+        [settings.node_binary, script, *args],
+        env=child_env, cwd=settings.meta_builder_dir,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
     )
 
+    def _pump() -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            line = line.rstrip()
+            if line:
+                tail.append(line)
+                logger.info("[bridge-meta] tenant=%s | %s", tenant.tenant_name, line)
 
-def trigger_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> str | None:
-    """Submits the real schema+inserts+Mongo-seed Job for this tenant, if
-    there's a controlops-server secret to seed against. Returns the Job
-    name, or None if there's nothing to seed -- logged, not raised, same
-    as meta_builder_job.py's identical soft-skip behavior."""
-    job = build_bridge_meta_builder_job(tenant, admin_password)
-    if job is None:
+    reader = threading.Thread(target=_pump, daemon=True)
+    reader.start()
+    try:
+        code = proc.wait(timeout=_RUN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        reader.join(timeout=5)
+        tail.append(f"killed: no result after {_RUN_TIMEOUT_SECONDS}s")
+        return False, list(tail)
+    reader.join(timeout=5)
+    return code == 0, list(tail)
+
+
+def run_bridge_meta_builder(tenant: Tenant, admin_password: str) -> bool:
+    """Runs the schema + inserts + Mongo seed for this tenant inside the operator and waits for it.
+    Returns False if there's nothing to seed (logged, same soft-skip as meta_builder_job.py), True
+    when it succeeded. Raises meta_builder_job.SeedJobError when every attempt failed, with the
+    last lines of the script's output, so provision_tenant marks the tenant FAILED with the reason
+    instead of leaving it RUNNING with an empty database."""
+    invocation = build_seed_invocation(tenant, admin_password)
+    if invocation is None:
         logger.info(
             "[bridge-meta] tenant=%s skipping: no '%s' secret in Vault (service not enabled for this tenant)",
             tenant.tenant_name, _DB_SERVICE,
         )
-        return None
+        return False
+    args, env = invocation
+    script = _script_path()
 
-    job_name = job["metadata"]["name"]
-    namespace = settings.bridge_meta_builder_job_namespace
-
-    logger.info(
-        "[bridge-meta] tenant=%s submitting schema+inserts+mongo-seed Job '%s' in namespace '%s' on the hub",
-        tenant.tenant_name, job_name, namespace,
+    last: list[str] = []
+    with _slots:
+        for attempt in range(1, _ATTEMPTS + 1):
+            logger.info("[bridge-meta] tenant=%s running the meta-builder in the operator (attempt %d/%d)",
+                        tenant.tenant_name, attempt, _ATTEMPTS)
+            try:
+                ok, last = _run_once(tenant, args, env, script)
+            except OSError as e:
+                raise meta_builder_job.SeedJobError(f"could not start '{settings.node_binary}': {e}") from e
+            if ok:
+                logger.info("[bridge-meta] tenant=%s meta-builder finished", tenant.tenant_name)
+                return True
+            logger.warning("[bridge-meta] tenant=%s attempt %d/%d failed", tenant.tenant_name, attempt, _ATTEMPTS)
+            if attempt < _ATTEMPTS:
+                time.sleep(_RETRY_DELAY_SECONDS)
+    raise meta_builder_job.SeedJobError(
+        f"schema/data seeding failed after {_ATTEMPTS} attempts; last output: " + " | ".join(last[-8:])
     )
-
-    api_client = _get_hub_api_client()
-    batch_v1 = client.BatchV1Api(api_client)
-    try:
-        batch_v1.create_namespaced_job(namespace, job)
-    except ApiException as e:
-        logger.error("[bridge-meta] tenant=%s failed to submit Job: %s", tenant.tenant_name, e)
-        raise meta_builder_job.SeedJobError(f"could not submit bridge meta-builder Job: {e.reason or e}") from e
-
-    return job_name

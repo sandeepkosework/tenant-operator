@@ -44,14 +44,12 @@ spec:
         fsGroup: 1000
       containers:
         - name: tenant-operator
-          image: sandeepkosework/tenant-operator:0.2.37
+          # "latest" + Always: every pod start pulls the newest push of this tag. A new push is only
+          # picked up when the pod restarts (kubectl rollout restart deployment/tenant-operator).
+          image: sandeepkosework/tenant-operator:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8000
-          env:
-            # The bridge meta-builder ships inside this image; the per-tenant seed Job runs it from here.
-            # Keep this the SAME value as `image:` above (bump both together).
-            - name: SELF_IMAGE
-              value: sandeepkosework/tenant-operator:0.2.37
           envFrom:
             - secretRef:
                 name: tenant-operator-secrets
