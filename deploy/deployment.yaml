@@ -47,11 +47,6 @@ spec:
           image: sandeepkosework/tenant-operator:0.2.37
           ports:
             - containerPort: 8000
-          env:
-            # The bridge meta-builder ships inside this image; the per-tenant seed Job runs it from here.
-            # Keep this the SAME value as `image:` above (bump both together).
-            - name: SELF_IMAGE
-              value: sandeepkosework/tenant-operator:0.2.37
           envFrom:
             - secretRef:
                 name: tenant-operator-secrets
