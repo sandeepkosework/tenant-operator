@@ -44,7 +44,10 @@ spec:
         fsGroup: 1000
       containers:
         - name: tenant-operator
-          image: sandeepkosework/tenant-operator:0.2.37
+          # "latest" + Always: every pod start pulls the newest push of this tag. A new push is only
+          # picked up when the pod restarts (kubectl rollout restart deployment/tenant-operator).
+          image: sandeepkosework/tenant-operator:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8000
           envFrom:
