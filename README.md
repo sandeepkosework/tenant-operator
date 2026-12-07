@@ -995,9 +995,8 @@ record, default WFM lookup data, default ControlOps actors, default IoT
 lookups/devices). Ported from HBSS's legacy bare-metal `02_sql_mongo.sh` +
 its sibling Node.js `meta-builder/` scripts — the reference implementation
 this was adapted from lives verbatim in this repo's own `meta-builder/`
-directory, alongside the adapted copy the Job's image
-(`bridge_meta_builder_image_repository`, currently
-`sandeepkosework/bridge-meta-builder`) is actually built from.
+directory, alongside the adapted copy that ships inside the operator's own image
+(`/opt/meta-builder`, see the Dockerfile) and that the Job runs.
 
 Same gating and trigger point as `meta_builder_job.py`: only fires once a
 tenant reaches `RUNNING`, and only if the tenant has a `controlops-server`
@@ -1090,9 +1089,12 @@ manual re-runs don't collide:
   on each attempt and overwrite the previous attempt's in Mongo, so Mongo and
   SQL always agree once an attempt succeeds.
 
-**Rebuild the image after changing anything in `meta-builder/`**
-(`bridge_meta_builder_image_tag`, currently `0.1.17`): the Job runs the code
-baked into that image, not this directory.
+**One image, one tag.** The meta-builder is baked into the operator image, and the seed Job runs
+that same image (`SELF_IMAGE`) with `node /opt/meta-builder/tenantBridgeMeta.js`, so the operator
+and the seed are always the same version. Rebuild and redeploy the operator image after changing
+anything in `meta-builder/`, and keep `SELF_IMAGE` equal to the Deployment's `image:`. To try a
+standalone meta-builder build instead, set `BRIDGE_META_BUILDER_IMAGE_TAG` (and optionally
+`..._REPOSITORY`); it wins over `SELF_IMAGE` and is run with its own entrypoint.
 
 **Verification status**: the schema/inserts/Mongo-seed logic above was
 fully verified against a real MSSQL server and a real MongoDB by manually
@@ -1183,7 +1185,8 @@ Selected settings worth knowing about explicitly:
 | `GIT_BRIDGE_TENANTS_DIR` | `bridge-tenants` | **Currently unused by any live code path** — `_tenants_dir_for()` in `provisioner.py` always returns `GIT_TENANTS_DIR` now that there's only one chart/one tenant flow. Kept because `git_service.py`'s functions already accept a `tenants_dir` override and nothing currently calls them with it; harmless to leave set. |
 | `MSSQL_ADMIN_HOST` / `..._PORT` / `..._USER` / `..._PASSWORD` | unset | Admin login the meta-builder Job uses to create each tenant's real MSSQL database + login. Both host and password must be set for the Job to actually run — otherwise it's skipped (logged, not failed). |
 | `BRIDGE_META_BUILDER_JOB_NAMESPACE` | `tenant-operator` | Namespace the bridge-meta-builder Job is submitted into — same namespace as the meta-builder Job, no cross-namespace RBAC needed. |
-| `BRIDGE_META_BUILDER_IMAGE_REPOSITORY` / `..._TAG` | `sandeepkosework/bridge-meta-builder` / `0.1.17` | The Node.js Job image built from `meta-builder/` (see "Bridge meta-builder Job"). Bump the tag here whenever that image is rebuilt/repushed. |
+| `SELF_IMAGE` | _(unset; set in `deploy/deployment.yaml`)_ | The operator's own image, `repo:tag`, the same as the Deployment's `image:`. The seed Job runs it with the meta-builder baked in (see "Bridge meta-builder Job"). Required unless `BRIDGE_META_BUILDER_IMAGE_TAG` is set. |
+| `BRIDGE_META_BUILDER_IMAGE_REPOSITORY` / `..._TAG` | `sandeepkosework/bridge-meta-builder` / _(unset)_ | Optional override: run this standalone meta-builder image instead of `SELF_IMAGE`. A set tag wins. |
 | `HELM_CHART_VERSION` | `v0.1.0` | The released chart version (a tag, `vMAJOR.MINOR.PATCH`) **new** tenants are created on. Existing tenants keep the version they are pinned to; see `helm_chart_version` above. An invalid value stops the operator from starting. |
 | `ARCHIVE_MIN_CHART_VERSION` | `v0.1.3` | The first chart release that understands `archived: true`. A tenant pinned to an older release cannot be archived. An invalid value stops the operator from starting. |
 | `LOGIN_ID_MIN_CHART_VERSION` | `v0.1.12` | The first chart release that reads `tenant.loginId`. A `<name>-bridgestg` / `<name>-bridge` tenant cannot be created or moved onto an older one. An invalid value stops the operator from starting. |
