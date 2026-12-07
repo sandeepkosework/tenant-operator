@@ -95,6 +95,23 @@ def _mongo_base_uri_for_script(uri: str) -> str:
     return base if base.endswith("/") else f"{base}/"
 
 
+META_BUILDER_COMMAND = ["node", "/opt/meta-builder/tenantBridgeMeta.js"]
+
+
+def meta_builder_container_image() -> tuple[str, list[str] | None]:
+    """(image, command) for the seed Job. An explicit BRIDGE_META_BUILDER_IMAGE_TAG runs that
+    standalone image with its own entrypoint (command None). Otherwise the Job runs the operator's
+    own image (SELF_IMAGE) and starts the meta-builder baked into it."""
+    if settings.bridge_meta_builder_image_tag:
+        return f"{settings.bridge_meta_builder_image_repository}:{settings.bridge_meta_builder_image_tag}", None
+    if settings.self_image:
+        return settings.self_image, list(META_BUILDER_COMMAND)
+    raise RuntimeError(
+        "cannot tell which image runs the bridge meta-builder Job: set SELF_IMAGE (the operator's own "
+        "image, as in its Deployment) or BRIDGE_META_BUILDER_IMAGE_TAG"
+    )
+
+
 def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict | None:
     """Returns None if there's nothing to seed for this tenant -- same
     gating meta_builder_job.py uses (no controlops-server secret means no
@@ -204,6 +221,10 @@ def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict |
             {"name": "QRAIE_BOT_PASSWORD_HASH", "value": qraie_bot["password_hash"]},
         ]
 
+    image, command = meta_builder_container_image()
+    container = {"name": "bridge-meta-builder", "image": image, "args": args, "env": env}
+    if command:
+        container["command"] = command
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -221,14 +242,7 @@ def build_bridge_meta_builder_job(tenant: Tenant, admin_password: str) -> dict |
             "template": {
                 "spec": {
                     "restartPolicy": "Never",
-                    "containers": [
-                        {
-                            "name": "bridge-meta-builder",
-                            "image": f"{settings.bridge_meta_builder_image_repository}:{settings.bridge_meta_builder_image_tag}",
-                            "args": args,
-                            "env": env,
-                        }
-                    ],
+                    "containers": [container],
                 }
             },
         },

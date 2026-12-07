@@ -99,10 +99,16 @@ def _job_env(monkeypatch, credential):
                         lambda slug, svc: secrets.get(svc))
     monkeypatch.setattr(bridge_meta_builder_job.vault_service, "read_tenant_common_value", lambda k: "")
     monkeypatch.setattr(bridge_meta_builder_job.vault_service, "read_qraie_bot_credential", lambda slug: credential)
+    return {e["name"]: e["value"] for e in _job(monkeypatch)["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+
+def _job(monkeypatch, self_image="sandeepkosework/tenant-operator:9.9.9", tag=None):
+    s = bridge_meta_builder_job.settings
+    monkeypatch.setattr(s, "self_image", self_image)
+    monkeypatch.setattr(s, "bridge_meta_builder_image_tag", tag)
     tenant = types.SimpleNamespace(slug="hbss-036", tenant_name="hbss-036", display_name="HBSS 036",
                                    email="ops@hbss.local", domain="hbss-036.qraie.ai")
-    job = bridge_meta_builder_job.build_bridge_meta_builder_job(tenant, "adminpw")
-    return {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    return bridge_meta_builder_job.build_bridge_meta_builder_job(tenant, "adminpw")
 
 
 def test_job_env_carries_the_same_credential(monkeypatch):
@@ -114,3 +120,35 @@ def test_job_env_carries_the_same_credential(monkeypatch):
 def test_job_env_has_no_credential_for_a_tenant_that_predates_it(monkeypatch):
     env = _job_env(monkeypatch, None)
     assert "QRAIE_BOT_PASSWORD" not in env and "QRAIE_BOT_PASSWORD_HASH" not in env
+
+
+def _stub_vault(monkeypatch):
+    s = bridge_meta_builder_job.settings
+    monkeypatch.setattr(s, "mongo_env_config_uri", "mongodb://root:pw@mongo:27017/?authSource=admin")
+    monkeypatch.setattr(s, "mssql_admin_host", "sql")
+    v = bridge_meta_builder_job.vault_service
+    secrets = {"controlops-server": {"DB_NAME": "x", "DB_USER": "x", "DB_PASSWORD": "x"},
+               "qraie-api-gateway": {"G_JWT_SECRETKEY": "j", "G_RT_SECRETKEY": "r"}}
+    monkeypatch.setattr(v, "read_qraie_bridge_tenant_secret", lambda slug, svc: secrets.get(svc))
+    monkeypatch.setattr(v, "read_tenant_common_value", lambda k: "")
+    monkeypatch.setattr(v, "read_qraie_bot_credential", lambda slug: None)
+
+
+def test_job_runs_the_operators_own_image_with_the_baked_in_meta_builder(monkeypatch):
+    _stub_vault(monkeypatch)
+    c = _job(monkeypatch)["spec"]["template"]["spec"]["containers"][0]
+    assert c["image"] == "sandeepkosework/tenant-operator:9.9.9"
+    assert c["command"] == ["node", "/opt/meta-builder/tenantBridgeMeta.js"]
+
+
+def test_an_explicit_tag_runs_the_standalone_image_with_its_own_entrypoint(monkeypatch):
+    _stub_vault(monkeypatch)
+    c = _job(monkeypatch, tag="0.1.99")["spec"]["template"]["spec"]["containers"][0]
+    assert c["image"].endswith("/bridge-meta-builder:0.1.99")
+    assert "command" not in c
+
+
+def test_no_image_configured_is_an_error_not_a_stale_default(monkeypatch):
+    _stub_vault(monkeypatch)
+    with pytest.raises(RuntimeError, match="SELF_IMAGE"):
+        _job(monkeypatch, self_image=None)

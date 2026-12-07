@@ -153,8 +153,14 @@ class Settings(BaseSettings):
     # from meta_builder_job.py above, which only creates the empty
     # database + login. Triggered at the same point in provisioner.py.
     bridge_meta_builder_job_namespace: str = "tenant-operator"
+    # The seed Job runs the operator's OWN image (the meta-builder ships inside it; see the Dockerfile)
+    # with `node /opt/meta-builder/tenantBridgeMeta.js`. SELF_IMAGE is that image, "repo:tag", the same
+    # value as the operator Deployment's `image:`.
+    self_image: Optional[str] = None
+    # Optional override, for trying a standalone meta-builder build (the old bridge-meta-builder image,
+    # which has its own entrypoint). Set BOTH or just the tag; when a tag is set it wins over SELF_IMAGE.
     bridge_meta_builder_image_repository: str = "sandeepkosework/bridge-meta-builder"
-    bridge_meta_builder_image_tag: str = "0.1.17"
+    bridge_meta_builder_image_tag: Optional[str] = None
     # Base public domain every tenant's hostname is built under (the
     # legacy system's own convention: "<tenant_name>-bridge<stg-suffix>.
     # <this>", e.g. "hbss-bridgestg.qraie.ai" -- see bridge_meta_builder_job.py).

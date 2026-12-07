@@ -50,7 +50,8 @@ data:
   DEFAULT_APPLICATION: "qraie-bridge"
   DEFAULT_VERSION: "1.0.0"
   DEFAULT_TIER: "standard"
-  META_BUILDER_JOB_IMAGE: "registry.internal/bridge-meta-builder:2.0.0"
+  # The seed Job runs the operator's own image (SELF_IMAGE, set in deployment.yaml).
+  # Optional override to test a standalone meta-builder build: BRIDGE_META_BUILDER_IMAGE_TAG: "0.1.17"
   META_BUILDER_JOB_NAMESPACE: "platform-jobs"
 
   # --- Spoke capacity planning (override only if different from defaults) ---
