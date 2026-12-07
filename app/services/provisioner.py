@@ -257,19 +257,14 @@ def _seed_tenant_databases(tenant: Tenant, admin_password: str) -> None:
 
     # Real schema + SQL default-data inserts + full Mongo seed
     # (bridgeMetaInfo, admin user/auth, WFM lookups, ControlOps actors,
-    # IoT lookups/devices).
-    logger.info("[step] tenant=%s triggering bridge meta-builder job", tenant.tenant_name)
-    bridge_job_name = bridge_meta_builder_job.trigger_bridge_meta_builder_job(tenant, admin_password)
-    if not bridge_job_name:
+    # IoT lookups/devices). Runs inside the operator (a node child process), no Job.
+    logger.info("[step] tenant=%s running the bridge meta-builder", tenant.tenant_name)
+    progress.record(tenant.id, "database", "info", "Seeding schema, default data and MongoDB (running in the operator)")
+    # Blocks until done; raises SeedJobError with the script's last output if every attempt failed.
+    if not bridge_meta_builder_job.run_bridge_meta_builder(tenant, admin_password):
         progress.record(tenant.id, "database", "warn",
                         "SQL database created; schema and data seeding skipped (MongoDB not configured)")
         return
-    progress.record(tenant.id, "database", "info", f"Waiting for the seeding job '{bridge_job_name}' (schema, default data, MongoDB)")
-    if not bridge_meta_builder_job.wait_for_job(bridge_job_name):
-        raise meta_builder_job.SeedJobError(
-            f"schema/data seeding Job '{bridge_job_name}' failed -- "
-            f"see its pod logs (kubectl logs -n {settings.bridge_meta_builder_job_namespace} job/{bridge_job_name})"
-        )
     progress.record(tenant.id, "database", "done", "SQL schema, default data and MongoDB seeded")
 
 

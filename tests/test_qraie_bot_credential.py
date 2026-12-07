@@ -99,16 +99,13 @@ def _job_env(monkeypatch, credential):
                         lambda slug, svc: secrets.get(svc))
     monkeypatch.setattr(bridge_meta_builder_job.vault_service, "read_tenant_common_value", lambda k: "")
     monkeypatch.setattr(bridge_meta_builder_job.vault_service, "read_qraie_bot_credential", lambda slug: credential)
-    return {e["name"]: e["value"] for e in _job(monkeypatch)["spec"]["template"]["spec"]["containers"][0]["env"]}
+    return _invocation(monkeypatch)[1]
 
 
-def _job(monkeypatch, self_image="sandeepkosework/tenant-operator:9.9.9", tag=None):
-    s = bridge_meta_builder_job.settings
-    monkeypatch.setattr(s, "self_image", self_image)
-    monkeypatch.setattr(s, "bridge_meta_builder_image_tag", tag)
+def _invocation(monkeypatch):
     tenant = types.SimpleNamespace(slug="hbss-036", tenant_name="hbss-036", display_name="HBSS 036",
                                    email="ops@hbss.local", domain="hbss-036.qraie.ai")
-    return bridge_meta_builder_job.build_bridge_meta_builder_job(tenant, "adminpw")
+    return bridge_meta_builder_job.build_seed_invocation(tenant, "adminpw")
 
 
 def test_job_env_carries_the_same_credential(monkeypatch):
@@ -134,21 +131,64 @@ def _stub_vault(monkeypatch):
     monkeypatch.setattr(v, "read_qraie_bot_credential", lambda slug: None)
 
 
-def test_job_runs_the_operators_own_image_with_the_baked_in_meta_builder(monkeypatch):
+# --- running the meta-builder inside the operator ------------------------------------------
+
+def _runner(monkeypatch, tmp_path, body):
+    """A stand-in for node + tenantBridgeMeta.js: python running `body`."""
+    import sys
+    (tmp_path / "tenantBridgeMeta.js").write_text(body)
+    s = bridge_meta_builder_job.settings
+    monkeypatch.setattr(s, "meta_builder_dir", str(tmp_path))
+    monkeypatch.setattr(s, "node_binary", sys.executable)
+    monkeypatch.setattr(bridge_meta_builder_job, "_RETRY_DELAY_SECONDS", 0)
     _stub_vault(monkeypatch)
-    c = _job(monkeypatch)["spec"]["template"]["spec"]["containers"][0]
-    assert c["image"] == "sandeepkosework/tenant-operator:9.9.9"
-    assert c["command"] == ["node", "/opt/meta-builder/tenantBridgeMeta.js"]
+    return types.SimpleNamespace(slug="hbss-036", tenant_name="hbss-036", display_name="HBSS 036",
+                                 email="ops@hbss.local", domain="hbss-036.qraie.ai")
 
 
-def test_an_explicit_tag_runs_the_standalone_image_with_its_own_entrypoint(monkeypatch):
-    _stub_vault(monkeypatch)
-    c = _job(monkeypatch, tag="0.1.99")["spec"]["template"]["spec"]["containers"][0]
-    assert c["image"].endswith("/bridge-meta-builder:0.1.99")
-    assert "command" not in c
+def test_a_successful_run_returns_true(monkeypatch, tmp_path):
+    t = _runner(monkeypatch, tmp_path, "print('seeded')")
+    assert bridge_meta_builder_job.run_bridge_meta_builder(t, "pw") is True
 
 
-def test_no_image_configured_is_an_error_not_a_stale_default(monkeypatch):
-    _stub_vault(monkeypatch)
-    with pytest.raises(RuntimeError, match="SELF_IMAGE"):
-        _job(monkeypatch, self_image=None)
+def test_the_script_gets_its_args_and_env_but_not_the_operators_secrets(monkeypatch, tmp_path):
+    out = tmp_path / "seen.txt"
+    t = _runner(monkeypatch, tmp_path, (
+        "import os, sys\n"
+        f"open({str(out)!r}, 'w').write(repr((sys.argv[1], os.environ.get('TENANT_LOGIN_ID'), os.environ.get('VAULT_TOKEN'))))\n"))
+    monkeypatch.setenv("VAULT_TOKEN", "operator-secret")
+    assert bridge_meta_builder_job.run_bridge_meta_builder(t, "pw") is True
+    assert out.read_text() == "('hbss-036', 'hbss-036', None)"
+
+
+def test_a_failing_script_is_retried_then_reported_with_its_output(monkeypatch, tmp_path):
+    counter = tmp_path / "runs"
+    t = _runner(monkeypatch, tmp_path, (
+        "import sys\n"
+        f"open({str(counter)!r}, 'a').write('x')\n"
+        "print('Error: Failed to connect to sql:1433'); sys.exit(1)\n"))
+    with pytest.raises(bridge_meta_builder_job.meta_builder_job.SeedJobError) as e:
+        bridge_meta_builder_job.run_bridge_meta_builder(t, "pw")
+    assert counter.read_text() == "x" * bridge_meta_builder_job._ATTEMPTS
+    assert "Failed to connect to sql:1433" in str(e.value)
+
+
+def test_a_run_that_never_ends_is_killed(monkeypatch, tmp_path):
+    t = _runner(monkeypatch, tmp_path, "import time; time.sleep(60)")
+    monkeypatch.setattr(bridge_meta_builder_job, "_RUN_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(bridge_meta_builder_job, "_ATTEMPTS", 1)
+    with pytest.raises(bridge_meta_builder_job.meta_builder_job.SeedJobError, match="killed"):
+        bridge_meta_builder_job.run_bridge_meta_builder(t, "pw")
+
+
+def test_nothing_to_seed_is_a_skip_not_a_failure(monkeypatch, tmp_path):
+    t = _runner(monkeypatch, tmp_path, "print('never runs')")
+    monkeypatch.setattr(bridge_meta_builder_job.vault_service, "read_qraie_bridge_tenant_secret", lambda slug, svc: None)
+    assert bridge_meta_builder_job.run_bridge_meta_builder(t, "pw") is False
+
+
+def test_a_missing_script_says_where_it_looked(monkeypatch, tmp_path):
+    t = _runner(monkeypatch, tmp_path, "")
+    (tmp_path / "tenantBridgeMeta.js").unlink()
+    with pytest.raises(bridge_meta_builder_job.meta_builder_job.SeedJobError, match="not at"):
+        bridge_meta_builder_job.run_bridge_meta_builder(t, "pw")
