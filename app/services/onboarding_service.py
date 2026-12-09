@@ -74,7 +74,7 @@ def register_tenant(tenant: Tenant) -> None:
         return
 
     # The login ID (not the slug), upper-cased: what the tenant's pods send as TENANT_ID. The
-    # database is named from the full tenant name (tenant_ids.mongo_db_name, see vault_service).
+    # database is "<login ID>-bridge" (tenant_ids.mongo_db_name, see vault_service).
     tenant_id = record_id(tenant)
     connection_string = vault_service._tenant_mongodb_uri(tenant.tenant_name)
     if not connection_string:

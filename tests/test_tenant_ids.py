@@ -5,9 +5,9 @@ from app.services import tenant_ids as t
 
 
 @pytest.mark.parametrize("name,login,db", [
-    ("hbss-bridgestg", "hbss", "hbss-bridgestg"),
+    ("hbss-bridgestg", "hbss", "hbss-bridge"),               # not the full name: ControlOps derives <login>-bridge
     ("hbss-bridge", "hbss", "hbss-bridge"),
-    ("tenant-bridgestg", "tenant", "tenant-bridgestg"),
+    ("tenant-bridgestg", "tenant", "tenant-bridge"),
     ("hbssf", "hbssf", "hbssf-bridge"),                      # older tenant: unchanged
     ("acme-corp", "acme-corp", "acme-corp-bridge"),          # hyphenated but no suffix: unchanged
     ("my-co-bridgestg", "my-co-bridgestg", "my-co-bridgestg-bridge"),  # more than one hyphen is not new-style
