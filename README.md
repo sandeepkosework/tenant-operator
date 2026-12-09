@@ -485,10 +485,10 @@ everything else:
 |---|---|
 | Login ID — SQL `MEMBER.username` / `MEMBER.tenant_id` / `TENANT.tenant_id`, Mongo `tenantObj.tenantId` | `hbss` / `HBSS` |
 | Host, namespace, Vault path, SQL database | the full name |
-| Mongo database (and the `MONGODB_URI` in Vault) | the full name, e.g. `hbss-bridgestg` |
+| Mongo database (and the `MONGODB_URI` in Vault) | `<login ID>-bridge`, e.g. `hbss-bridge` (ControlOps builds this name from `TENANT_ID` itself) |
 
 A tenant without a hyphen (`hbssf`) is unchanged: the whole name is the login
-ID and its Mongo database is `<name>-bridge`. Any other hyphenated name
+ID and its Mongo database is `<name>-bridge` (the same rule). Any other hyphenated name
 (`acme-corp`, `my-co-bridgestg`) and the other environment's suffix are
 refused with a 400, as is a name whose login ID an existing tenant already
 has. The Job gets `TENANT_LOGIN_ID` and `MONGO_DB_NAME` for this; without them
@@ -1386,8 +1386,7 @@ contents are environment-specific credentials.
 
 A tenant's SQL Server database/login is named after the bare tenant name
 (`DB_NAME`/`DB_USER` = the `tenantId`, no sequence number) and its MongoDB
-database is `tenant_ids.mongo_db_name(tenantId)` (`<tenantId>-bridge`, or the full
-name for a `<name>-bridgestg` / `<name>-bridge` tenant). Tenant deletion removes the namespace but
+database is `tenant_ids.mongo_db_name(tenantId)` (`<login ID>-bridge`, lower case). Tenant deletion removes the namespace but
 never drops those databases, so a reused `tenantId` would collide with the
 earlier tenant's data -- or, worse, overwrite a live tenant's namespace,
 secrets and git file.

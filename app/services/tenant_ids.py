@@ -4,11 +4,12 @@ A new tenant is named "<name>-bridgestg" on stage and "<name>-bridge" on prod,
 e.g. "hbss-bridgestg". The Bridge frontend takes the tenant ID of a login from
 the first part of the host name, so what is stored in the databases (SQL username
 and tenant_id, Mongo tenantObj.tenantId, ...) is that first part, "hbss". The
-full name stays the name of everything else: the host, namespace, Vault path and
-the Mongo database.
+full name stays the name of everything else: the host, namespace and Vault path.
+The Mongo database is "<login ID>-bridge" ("hbss-bridge"): ControlOps builds that name
+from TENANT_ID itself and ignores the one in the connection string.
 
 Tenants created before this have no such suffix ("hbssf"). They keep what they
-have: the whole name as the login ID and "<name>-bridge" as the Mongo database.
+have: the whole name as the login ID, so their Mongo database is "<name>-bridge" too.
 """
 import re
 
@@ -35,9 +36,11 @@ def login_id(tenant_name: str) -> str:
 
 
 def mongo_db_name(tenant_name: str) -> str:
-    """The tenant's Mongo database: the full name for a new-style tenant,
-    "<name>-bridge" for an older one."""
-    return tenant_name if is_new_style(tenant_name) else f"{tenant_name}-bridge"
+    """The tenant's Mongo database: "<login ID>-bridge", lower case ("hbss-bridge" for
+    "hbss-bridgestg", "hbssf-bridge" for "hbssf"). ControlOps derives exactly this from
+    TENANT_ID and does not read the database from its connection string, so the seed,
+    the Vault MONGODB_URI and the onboarding record must all use it."""
+    return f"{login_id(tenant_name)}-bridge".lower()
 
 
 def check_tenant_name(tenant_name: str, environment: str) -> str | None:

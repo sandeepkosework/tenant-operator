@@ -33,7 +33,7 @@ let connectedTenant = null;
 
 
 // The tenant's Mongo database. tenant-operator passes its name as MONGO_DB_NAME (the full tenant
-// name for a new-style tenant such as "hbss-bridgestg", "<name>-bridge" for an older one). Without
+// "<login ID>-bridge", e.g. "hbss-bridge", the name ControlOps derives from TENANT_ID). Without
 // it (an older operator) it is "<tenantId>-bridge", as before.
 function mongoDbName(tenantId) {
     return (process.env.MONGO_DB_NAME || "").trim() || `${tenantId}-bridge`;

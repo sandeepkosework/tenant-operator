@@ -423,9 +423,9 @@ def _tenant_mongodb_uri(tenant_name: str) -> str:
     Database name is tenant_ids.mongo_db_name(tenant_name) -- tenant_name (the
     bare, human-chosen name), NOT tenant_slug (the sequence-suffixed "hbss-15"
     used for namespace/Vault-path/git-filename collision avoidance elsewhere).
-    That is the full name for a new-style tenant ("hbss-bridgestg"), and
-    "{tenant_name}-bridge" for an older one ("hbssf-bridge"), matching the legacy
-    bridge-meta-builder system's convention for those. It must agree with
+    That is "<login ID>-bridge" ("hbss-bridge" for "hbss-bridgestg", "hbssf-bridge" for
+    "hbssf"): ControlOps builds exactly this from TENANT_ID and ignores the database in its
+    connection string, so every service has to be on it. It must agree with
     bridge_meta_builder_job.py's seeded collections (bridgeMetaInfo,
     auth, users, wfm_*, controlops_actors, ...) and this MONGODB_URI must
     agree with -- otherwise controlops-server and the meta-builder's own
