@@ -20,6 +20,7 @@ The script never talks to Vault itself -- tenant-operator already has everything
 the same Vault reads meta_builder_job.py does, and hands it over as environment variables of the
 child process only (never in a Job spec, never logged).
 """
+import json
 import logging
 import os
 import subprocess
@@ -191,6 +192,10 @@ def build_seed_invocation(tenant: Tenant, admin_password: str) -> tuple[list[str
     # what bridge-cp-conductor logs in with). Handing the same one to the seed makes it
     # store this credential instead of inventing its own. Absent for a tenant created
     # before this existed, or with Vault off; the seed then generates one, as before.
+    service_clients = vault_service.read_service_client_secrets(tenant.slug)
+    if service_clients:
+        # Same values the chart mounts as service-clients.json, so Mongo and the file agree.
+        env.append({"name": "SERVICE_CLIENT_SECRETS", "value": json.dumps(service_clients)})
     qraie_bot = vault_service.read_qraie_bot_credential(tenant.slug)
     if qraie_bot:
         env += [
