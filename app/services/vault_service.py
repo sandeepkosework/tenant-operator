@@ -223,7 +223,7 @@ QRAIE_BRIDGE_SERVICE_KEYS: dict[str, list[str]] = {
     # in-cluster addresses of wfm-microservice and mcp-server) and live HERE, in the layer every service of the tenant
     # shares, not in wfm-api-gateway's own secret -- an own-secret key would sit
     # above this layer and, if empty, override it. See write_initial_*.
-    "service-common": ["REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "GLOBALAPIBASEURL", "ACTIVE_COLOR", "START_PORT", "FABREQ_COMMAND_ENDPOINT_MAP", "MCP_SERVER_URL", "NEXT_PUBLIC_SOCKET_URL"],
+    "service-common": ["REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "GLOBALAPIBASEURL", "ACTIVE_COLOR", "START_PORT", "FABREQ_COMMAND_ENDPOINT_MAP", "MCP_SERVER_URL", "NEXT_PUBLIC_SOCKET_URL", "G_JWT_SECRETKEY", "G_RT_SECRETKEY"],
     # These two have no custom `env:` block in the chart (raw redis/
     # redisgears images) -- but every enabled service still gets an
     # ExternalSecret (templates/externalsecret.yaml loops over ALL of
@@ -552,6 +552,9 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
     # One SQL login per tenant (created by the seeding Job from this value), so every
     # service that connects to SQL Server must get the SAME password, not its own.
     tenant_db_password = _generate_db_password()
+    # G_JWT_SECRETKEY / G_RT_SECRETKEY: one pair per tenant, written to BOTH service-common and
+    # qraie-api-gateway, so they must be the same values in each.
+    hex_keys = {k: _generate_hex_key() for k in sorted(QRAIE_BRIDGE_HEX_KEYS)}
     # One QraieBot credential per tenant, shared by Vault (WORKPLACE_DM_PASSWORD, below)
     # and the seed Job (read back from <base>/qraie-bot).
     qraie_bot = generate_qraie_bot_credential()
@@ -608,7 +611,7 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
             elif k in QRAIE_BRIDGE_TENANT_DERIVED_KEYS:
                 data[k] = tenant_slug
             elif k in QRAIE_BRIDGE_HEX_KEYS:
-                data[k] = _generate_hex_key()
+                data[k] = hex_keys[k]
             elif k in QRAIE_BRIDGE_GENERATED_KEYS:
                 data[k] = _generate_secret()
             else:
