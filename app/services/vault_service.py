@@ -77,6 +77,12 @@ def _generate_secret(length: int = 24) -> str:
     return "".join(chars)
 
 
+def _generate_hex_key(nbytes: int = 16) -> str:
+    """A 32-character lowercase-hex key (16 random bytes), the length and format the old
+    infra-runner setup used for G_JWT_SECRETKEY / G_RT_SECRETKEY (`openssl rand -hex 16`)."""
+    return pysecrets.token_hex(nbytes)
+
+
 def _generate_redis_password(length: int = 24) -> str:
     """Password for a tenant's shared Redis. Letters and digits only: the symbols
     _generate_secret() draws from (! @ # % ^ & * - =) are a problem wherever the value
@@ -280,6 +286,10 @@ QRAIE_BRIDGE_SERVICE_KEYS: dict[str, list[str]] = {
 # tenant instead of copied from the shared platform defaults -- exactly the
 # credential-shaped fields a real per-tenant secret should be (passwords/
 # tokens), never a host/URL/flag/business-config value.
+# Generated as 32 hex characters instead of _generate_secret()'s 24 mixed characters (old format).
+# Each key still gets its own value; the seed Job copies them into workplace.G_JWT_SECRETKEY / G_RT_SECRETKEY.
+QRAIE_BRIDGE_HEX_KEYS = {"G_JWT_SECRETKEY", "G_RT_SECRETKEY"}
+
 QRAIE_BRIDGE_GENERATED_KEYS = {
     "REDIS_PASSWORD", "DB_PASSWORD", "RADICALE_AGENT_PASS", "JWT_SECRET",
     # qraie-api-gateway's own JWT signing keys -- confirmed tenant-specific
@@ -442,6 +452,20 @@ def _tenant_mongodb_uri(tenant_name: str) -> str:
 
 QRAIE_BOT_SECRET_PATH = "qraie-bot"
 
+# Service-to-service client secrets (bridge-cp-conductor reads them from
+# /vault/secrets/tenants/<TENANT>/service-clients.json). Stored flat, one key per
+# service, so the chart's ExternalSecret can render {"<name>": {"clientSecret": ...}}.
+# The seed Job stores the same values in bridgeMetaInfo.serviceClients.
+SERVICE_CLIENTS_SECRET_PATH = "service-clients"
+SERVICE_CLIENT_NAMES = ("bridge-fe", "tranops-backend", "prism", "ereps", "acl-server")
+
+
+def read_service_client_secrets(tenant_slug: str) -> dict | None:
+    """The per-service client secrets write_initial_qraie_bridge_tenant_secrets() stored
+    (name -> 64-hex secret). None if Vault is disabled or the tenant predates this."""
+    data = read_qraie_bridge_tenant_secret(tenant_slug, SERVICE_CLIENTS_SECRET_PATH)
+    return {k: v for k, v in data.items() if k in SERVICE_CLIENT_NAMES and v} if data else None
+
 
 def generate_qraie_bot_credential() -> dict[str, str]:
     """The tenant's QraieBot credential, made once: a plain password and its bcrypt
@@ -583,6 +607,8 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
                 data[k] = tenant_ids.login_id(tenant_name).upper()
             elif k in QRAIE_BRIDGE_TENANT_DERIVED_KEYS:
                 data[k] = tenant_slug
+            elif k in QRAIE_BRIDGE_HEX_KEYS:
+                data[k] = _generate_hex_key()
             elif k in QRAIE_BRIDGE_GENERATED_KEYS:
                 data[k] = _generate_secret()
             else:
@@ -624,6 +650,7 @@ def write_initial_qraie_bridge_tenant_secrets(tenant_slug: str, tenant_name: str
     # is mirrored elsewhere). Under the tenant's own folder, so a data purge removes it.
     if settings.vault_enabled:
         _write(f"{base}/{QRAIE_BOT_SECRET_PATH}", qraie_bot)
+        _write(f"{base}/{SERVICE_CLIENTS_SECRET_PATH}", {n: pysecrets.token_hex(32) for n in SERVICE_CLIENT_NAMES})
     logger.info("[vault] tenant=%s qraie-bridge secrets ready (%d services; QraieBot credential written as %s)",
                 tenant_slug, len(QRAIE_BRIDGE_SERVICE_KEYS), settings.workplace_dm_password_as)
     return written

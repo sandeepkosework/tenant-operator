@@ -126,6 +126,10 @@ const SERVICE_CLIENT_NAMES = ["bridge-fe", "tranops-backend", "prism", "ereps", 
 // one for a service that does not have it yet.
 function buildServiceClients(existing, publicHost) {
     const prev = existing && typeof existing === "object" ? existing : {};
+    // SERVICE_CLIENT_SECRETS (JSON, from tenant-operator's Vault copy) wins, so the
+    // secrets in Mongo match the service-clients.json file mounted into the pods.
+    let fromVault = {};
+    try { fromVault = JSON.parse(process.env.SERVICE_CLIENT_SECRETS || "{}"); } catch (e) { fromVault = {}; }
     const out = {};
     for (const name of SERVICE_CLIENT_NAMES) {
         const old = prev[name] || {};
@@ -134,7 +138,7 @@ function buildServiceClients(existing, publicHost) {
             client.serviceTokenUrl = `https://${publicHost}/acl_server/api/auth/service-token`;
         }
         client.clientId = `svc:${name}`;
-        client.clientSecret = old.clientSecret || crypto.randomBytes(32).toString("hex");
+        client.clientSecret = fromVault[name] || old.clientSecret || crypto.randomBytes(32).toString("hex");
         out[name] = client;
     }
     return out;
